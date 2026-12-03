@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireWorkspace, isLeader } from "@/lib/workspace";
 import { isValidWebhookUrl } from "@/lib/verification";
 import { getWorkspaceWebhookUrl } from "@/lib/approval-webhook";
@@ -101,12 +102,57 @@ async function saveApprovalWebhookUrl(workspaceId: string, formData: FormData) {
   revalidatePath(`/workspace/${workspaceId}/settings`);
 }
 
+// Leader-only daily budget (USD). Stored in workspaces.daily_budget_usd
+// (migration 011, default $2.00). This is the cap the worker enforces:
+// checkDailyBudgetAndPause in lib/llm-worker.ts reads this same
+// column, and when the day's spend reaches it the workspace's agents
+// auto-pause. This UI only reads and writes the number; the
+// enforcement logic is untouched. Best-effort like the webhook URL:
+// until the column exists the save fails cleanly with a banner.
+async function saveDailyBudget(workspaceId: string, formData: FormData) {
+  "use server";
+  const { supabase, membership } = await requireWorkspace(workspaceId);
+  if (!isLeader(membership)) return;
+  const raw = String(formData.get("daily_budget_usd") ?? "").trim();
+  const value = Number(raw);
+  if (!raw || !Number.isFinite(value) || value < 0) {
+    redirect(`/workspace/${workspaceId}/settings?budget=invalid`);
+  }
+  const rounded = Math.round(value * 100) / 100;
+  const { error } = await supabase
+    .from("workspaces")
+    .update({ daily_budget_usd: rounded })
+    .eq("id", workspaceId);
+  if (error) {
+    console.error("daily budget save failed:", error.message);
+    redirect(`/workspace/${workspaceId}/settings?budget=pending_column`);
+  }
+  revalidatePath(`/workspace/${workspaceId}/settings`);
+}
+
+// Best-effort read of the daily budget: null when the column does not
+// exist yet (migration 011 not run) or no value is stored. Callers
+// show the $2.00 migration default when this is null.
+async function getWorkspaceDailyBudget(
+  supabase: SupabaseClient,
+  workspaceId: string
+): Promise<number | null> {
+  const { data, error } = await supabase
+    .from("workspaces")
+    .select("daily_budget_usd")
+    .eq("id", workspaceId)
+    .single();
+  if (error || !data) return null;
+  const v = (data as { daily_budget_usd?: unknown }).daily_budget_usd;
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
 export default async function WorkspaceSettingsPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ invite?: string; webhook?: string }>;
+  searchParams: Promise<{ invite?: string; webhook?: string; budget?: string }>;
 }) {
   const { id } = await params;
   const sp = await searchParams;
@@ -116,6 +162,14 @@ export default async function WorkspaceSettingsPage({
   // Best-effort read: null when the pending column does not exist yet
   // or no URL is configured.
   const webhookUrl = leader ? await getWorkspaceWebhookUrl(supabase, id) : null;
+
+  // Best-effort read: null when the pending column does not exist yet.
+  // The migration default is $2.00, so that is what the field shows
+  // when nothing is stored.
+  const dailyBudget = leader
+    ? await getWorkspaceDailyBudget(supabase, id)
+    : null;
+  const dailyBudgetShown = dailyBudget ?? 2.0;
 
   // Billing, best-effort: null until migration 012 runs live or until
   // a subscription creates a row. Null shows as Free / 100 runs.
@@ -179,6 +233,19 @@ export default async function WorkspaceSettingsPage({
           allowed only for localhost).
         </p>
       )}
+      {sp.budget === "pending_column" && (
+        <p className="mt-6 rounded-lg border border-[#AC4136]/40 bg-surface px-4 py-3 text-sm text-[#AC4136]">
+          The daily budget could not be saved yet: the workspaces column
+          for it does not exist in the database (migration pending).
+          Nothing was stored.
+        </p>
+      )}
+      {sp.budget === "invalid" && (
+        <p className="mt-6 rounded-lg border border-[#AC4136]/40 bg-surface px-4 py-3 text-sm text-[#AC4136]">
+          That is not a valid daily budget. Enter a number of dollars,
+          0 or more.
+        </p>
+      )}
 
       <section className="mt-6 rounded-xl border border-line bg-surface p-5">
         <h2 className="font-semibold text-ink">
@@ -240,6 +307,48 @@ export default async function WorkspaceSettingsPage({
         <p className="mt-6 text-sm text-muted">
           Only workspace leaders can edit settings. You are a member.
         </p>
+      )}
+
+      {leader && (
+        <section className="mt-6 rounded-xl border border-line bg-surface p-5">
+          <h2 className="font-semibold text-ink">Daily budget</h2>
+          <p className="mt-1 text-sm text-muted">
+            The most this workspace&apos;s agents may spend on provider
+            calls in one day, in US dollars. When the day&apos;s spend
+            reaches this number, the agents pause automatically and a
+            leader resumes them from the Agents page. The default is
+            $2.00 a day.
+          </p>
+          <form action={saveDailyBudget.bind(null, id)} className="mt-4 flex flex-wrap items-end gap-3">
+            <div>
+              <label htmlFor="daily-budget-usd" className="text-sm font-medium">
+                Daily budget (USD)
+              </label>
+              <input
+                id="daily-budget-usd"
+                name="daily_budget_usd"
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                defaultValue={dailyBudgetShown.toFixed(2)}
+                className="mt-1 w-40 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brass"
+              />
+            </div>
+            <button
+              type="submit"
+              className="rounded-lg bg-ink px-5 py-2 text-sm font-medium text-white hover:bg-ink-2"
+            >
+              Save daily budget
+            </button>
+          </form>
+          {dailyBudget === null && (
+            <p className="mt-2 text-xs text-muted">
+              No value stored yet — showing the $2.00 default. Save to
+              store it.
+            </p>
+          )}
+        </section>
       )}
 
       {leader && (

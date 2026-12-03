@@ -13,6 +13,13 @@ import { createClient } from "@/lib/supabase/client";
 // project with realtime enabled. If the channel errors or realtime is
 // unavailable, the page keeps working as a normal feed with a manual
 // refresh button, and the banner below says so plainly.
+//
+// Two things must BOTH be true live for events to arrive: Realtime
+// enabled on the Supabase project, AND the four tables added to the
+// supabase_realtime publication (SQL: ALTER PUBLICATION
+// supabase_realtime ADD TABLE public.task_events, public.task_handoffs,
+// public.reports, public.approvals;). No migration in this repo does
+// that yet, so it is a live step for Kartikey, not a code change.
 export default function ActivityLive({
   workspaceId,
 }: {
@@ -24,6 +31,16 @@ export default function ActivityLive({
   useEffect(() => {
     let supabase: ReturnType<typeof createClient> | null = null;
     let channel: RealtimeChannel | null = null;
+    // The subscribe callback never fires when the websocket cannot
+    // even start (for example Realtime disabled on the project, or
+    // the tables not in the supabase_realtime publication). Without
+    // this timer the banner would sit on "Connecting live updates…"
+    // forever, which is what the Nov 23 walkthrough saw. After 10s
+    // with no verdict, say plainly that live updates are unavailable
+    // instead of hanging on "connecting".
+    const timer = setTimeout(() => {
+      setLive((current) => (current === null ? false : current));
+    }, 10_000);
     try {
       supabase = createClient();
       channel = supabase
@@ -78,6 +95,7 @@ export default function ActivityLive({
       setLive(false);
     }
     return () => {
+      clearTimeout(timer);
       if (supabase && channel) {
         void supabase.removeChannel(channel);
       }

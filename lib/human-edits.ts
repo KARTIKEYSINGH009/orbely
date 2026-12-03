@@ -19,7 +19,7 @@
 // PENDING COLUMNS (Piece 1 owns the migration; do NOT write SQL here):
 //   approvals.was_human_edited boolean not null default false
 //   approvals.human_edited_payload jsonb   -- the pre-edit payload
-//   approvals.webhook_delivery_status text -- pending | delivered | delivery_failed
+//   approvals.webhook_delivery_status text -- pending | delivered | delivery_failed | not_configured
 //   approvals.webhook_http_status integer
 //   reports.was_human_edited boolean not null default false
 //   workspaces.approval_webhook_url text   -- nullable, leader-configured

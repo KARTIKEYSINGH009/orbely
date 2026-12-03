@@ -112,7 +112,11 @@ export async function fetchWebhookDeliveryStatuses(
     .from("audit_logs")
     .select("action, target_id, summary, created_at")
     .eq("workspace_id", workspaceId)
-    .in("action", ["approval_webhook_delivered", "approval_webhook_failed"])
+    .in("action", [
+      "approval_webhook_delivered",
+      "approval_webhook_failed",
+      "approval_webhook_not_configured",
+    ])
     .order("created_at", { ascending: false });
   if (!auditError && audit) {
     for (const row of audit as {
@@ -125,7 +129,9 @@ export async function fetchWebhookDeliveryStatuses(
         status:
           row.action === "approval_webhook_delivered"
             ? "delivered"
-            : "delivery_failed",
+            : row.action === "approval_webhook_not_configured"
+              ? "not_configured"
+              : "delivery_failed",
         httpStatus:
           typeof row.summary?.http_status === "number"
             ? (row.summary.http_status as number)
@@ -172,7 +178,7 @@ export async function deliverApprovalWebhook(
   }
 
   const record = async (
-    status: "delivered" | "delivery_failed",
+    status: "delivered" | "delivery_failed" | "not_configured",
     httpStatus: number | null,
     error?: string
   ): Promise<WebhookDeliveryResult> => {
@@ -195,7 +201,9 @@ export async function deliverApprovalWebhook(
       action:
         status === "delivered"
           ? "approval_webhook_delivered"
-          : "approval_webhook_failed",
+          : status === "not_configured"
+            ? "approval_webhook_not_configured"
+            : "approval_webhook_failed",
       target_type: "approval",
       target_id: approval.id,
       summary: {
@@ -212,8 +220,13 @@ export async function deliverApprovalWebhook(
 
   const url = await getWorkspaceWebhookUrl(supabase, approval.workspace_id);
   if (!url) {
+    // No URL configured is NOT a delivery failure: nothing was
+    // attempted, nothing failed. Recording "delivery_failed" here is
+    // what made the Approvals page show "Webhook: delivery failed"
+    // on workspaces that never configured a webhook. The page now
+    // shows "not configured" instead.
     return record(
-      "delivery_failed",
+      "not_configured",
       null,
       "No approval webhook URL is configured for this workspace."
     );

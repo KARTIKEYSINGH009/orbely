@@ -185,8 +185,11 @@ async function redeliverApprovalWebhook(workspaceId: string, formData: FormData)
     decided_at: approval.decided_at,
   });
   revalidatePath(`/workspace/${workspaceId}/approvals`);
+  // "not_configured" is not a failure: no URL is set, so nothing
+  // was sent and nothing can be retried. It gets its own notice
+  // instead of the failed banner.
   redirect(
-    `/workspace/${workspaceId}/approvals?webhook=${outcome.status === "delivered" ? "redelivered" : outcome.status === "skipped" ? "not_approved" : "failed"}`
+    `/workspace/${workspaceId}/approvals?webhook=${outcome.status === "delivered" ? "redelivered" : outcome.status === "skipped" ? "not_approved" : outcome.status === "not_configured" ? "not_configured" : "failed"}`
   );
 }
 
@@ -266,7 +269,7 @@ export default async function ApprovalsPage({
   const { data: approvals } = await supabase
     .from("approvals")
     .select(
-      "id, agent_id, task_id, action_type, action_detail, reason, status, decided_at, created_at, agents (name), tasks (title)"
+      "id, agent_id, task_id, action_type, action_detail, reason, status, decided_at, created_at, agents (name), tasks (title, created_at)"
     )
     .eq("workspace_id", id)
     .order("created_at", { ascending: false });
@@ -281,7 +284,7 @@ export default async function ApprovalsPage({
     decided_at: string | null;
     created_at: string;
     agents: { name: string } | null;
-    tasks: { title: string } | null;
+    tasks: { title: string; created_at: string | null } | null;
   }[];
   const pending = list.filter((a) => a.status === "pending");
   const decided = list.filter((a) => a.status !== "pending");
@@ -291,9 +294,17 @@ export default async function ApprovalsPage({
     .select("id, name")
     .eq("workspace_id", id)
     .order("name");
+  // Task options are labelled by id (the option value is the task
+  // id), but the visible label used to be the bare title. Two tasks
+  // with the same title were indistinguishable in the dropdown, and
+  // the Nov 22 retest ran the second task's approval against the
+  // first task. The label now carries status + created time, so
+  // identically titled tasks can be told apart. Nothing in the run
+  // chain itself ever resolved by title: the form value, the
+  // approval row, the enqueue, and the worker all carry task_id.
   const { data: tasks } = await supabase
     .from("tasks")
-    .select("id, title")
+    .select("id, title, status, created_at")
     .eq("workspace_id", id)
     .order("updated_at", { ascending: false })
     .limit(50);
@@ -360,6 +371,12 @@ export default async function ApprovalsPage({
           Webhooks only fire for approved approvals, so nothing was sent.
         </p>
       )}
+      {webhookNotice === "not_configured" && (
+        <p className="mt-8 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-muted">
+          No webhook URL is configured in Settings, so nothing was sent.
+          Add one there to get approval events.
+        </p>
+      )}
 
       {leader && (
         <section className="mt-8 rounded-xl border border-line bg-surface p-5">
@@ -408,7 +425,7 @@ export default async function ApprovalsPage({
             <option value="">No linked task</option>
             {(tasks ?? []).map((t) => (
               <option key={t.id} value={t.id}>
-                {t.title}
+                {t.title} — {t.status} · {fmtDateTime(t.created_at)}
               </option>
             ))}
           </select>
@@ -549,7 +566,7 @@ export default async function ApprovalsPage({
                 >
                   <p className="text-sm text-muted">
                     {a.agents?.name ?? "Agent"} — {a.action_type.replace("_", " ")}
-                    {a.tasks ? ` (${a.tasks.title})` : ""}
+                    {a.tasks ? ` (${a.tasks.title} · ${fmtDateTime(a.tasks.created_at)})` : ""}
                     {isHumanEdited(a.id) && (
                       <span className="ml-2 rounded-full border border-brass-line px-2 py-0.5 text-xs font-medium text-brass-strong">
                         Human edited
@@ -575,7 +592,9 @@ export default async function ApprovalsPage({
                           ? `delivered${webhook.httpStatus ? ` (${webhook.httpStatus})` : ""}`
                           : webhook.status === "delivery_failed"
                             ? `delivery failed${webhook.httpStatus ? ` (${webhook.httpStatus})` : ""}`
-                            : webhook.status}
+                            : webhook.status === "not_configured"
+                              ? "not configured"
+                              : webhook.status}
                       </span>
                     )}
                     {a.status === "approved" &&

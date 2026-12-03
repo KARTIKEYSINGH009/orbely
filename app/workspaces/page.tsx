@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import CopyInviteLink from "@/components/copy-invite-link";
+import SubmitButton from "@/components/submit-button";
 
 type WorkspacesPageProps = {
   searchParams: Promise<{ error?: string }>;
@@ -145,12 +146,12 @@ export default async function WorkspacesPage({
               className="mt-1.5 w-full rounded-lg border border-line bg-surface px-4 py-2.5 text-sm text-ink placeholder:text-muted focus:border-brass"
             />
           </div>
-          <button
-            type="submit"
+          <SubmitButton
+            pendingLabel="Creating…"
             className="rounded-lg bg-ink px-5 py-2.5 text-sm font-semibold text-white hover:bg-ink-2"
           >
             Create workspace
-          </button>
+          </SubmitButton>
         </form>
       </section>
 
@@ -173,12 +174,12 @@ export default async function WorkspacesPage({
               className="mt-1.5 w-full rounded-lg border border-line bg-surface px-4 py-2.5 text-sm text-ink placeholder:text-muted focus:border-brass"
             />
           </div>
-          <button
-            type="submit"
+          <SubmitButton
+            pendingLabel="Joining…"
             className="shrink-0 rounded-lg bg-ink px-5 py-2.5 text-sm font-semibold text-white hover:bg-ink-2"
           >
             Join
-          </button>
+          </SubmitButton>
         </form>
       </section>
 
