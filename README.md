@@ -7,21 +7,6 @@ Repo: https://github.com/KARTIKEYSINGH009/orbely
 
 > **Brand note:** the name is Orbely (renamed 2026-11-22, formerly Hivlet, originally Crewly). It lives in exactly one place, `lib/brand.ts` (`PRODUCT_NAME`), so renaming is a one-line change. Do not hardcode the name anywhere else.
 
-## Current status (2026-11-01, honest)
-
-**Not market ready. Do not launch yet.**
-
-Kartikey's verdict on 2026-11-01:
-- The UI is not good.
-- Many things are not finished.
-- The backend is weak.
-
-What that means in practice:
-- The working virtual office exists and the site is live, but the product is an early build, not a complete company offering.
-- The execution engine is built locally, not yet verified live (see Milestone 3 below).
-- UI overhaul is DONE: the dark premium gold UI (Option B) shipped and deployed 2026-11-01. The UI is still being refined, but the overhaul itself is finished.
-- Market readiness research DELIVERED by Boba (2026-10-31, 8 areas, verdict not market ready). Use it as the launch gate below, before Orbely goes to market.
-- Nothing ships, posts, or deploys without Kartikey's yes.
 
 ## How it works
 
