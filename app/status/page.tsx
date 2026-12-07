@@ -12,14 +12,23 @@ async function checkSupabaseAuthHealth(): Promise<{
   httpStatus: number | null;
 }> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url) {
     return { configured: false, reachable: null, httpStatus: null };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
+    // The Supabase gateway rejects keyless requests to /auth/v1/health
+    // (401 "No API key found in request"), which this page used to read as
+    // "Unreachable" even when Auth was up. The anon key is public by
+    // design (it ships in the client bundle), so sending it here is safe.
+    const headers: Record<string, string> = anonKey
+      ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` }
+      : {};
     const res = await fetch(`${url.replace(/\/$/, "")}/auth/v1/health`, {
       method: "GET",
+      headers,
       signal: controller.signal,
       cache: "no-store",
     });
