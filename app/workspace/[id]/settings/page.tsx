@@ -4,15 +4,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireWorkspace, isLeader } from "@/lib/workspace";
 import { isValidWebhookUrl } from "@/lib/verification";
 import { getWorkspaceWebhookUrl } from "@/lib/approval-webhook";
-// Billing (migration 012, DRAFT): best-effort read; a workspace with
+// Billing (migration 012): best-effort read; a workspace with
 // no billing row shows as Free with 100 runs, exactly as today.
+// Everything is free for now (2026-12-07), no checkout, no caps.
 import {
   FREE_TIER,
   PLAN_LIMITS,
   getWorkspaceBilling,
   runsRemaining,
 } from "@/lib/billing";
-import BillingUpgradeButton from "@/components/billing-upgrade-button";
 import CopyInviteLink from "@/components/copy-invite-link";
 import DeleteWorkspaceForm from "@/components/delete-workspace-form";
 import {
@@ -355,10 +355,10 @@ export default async function WorkspaceSettingsPage({
         <section className="mt-6 rounded-xl border border-line bg-surface p-5">
           <h2 className="font-semibold text-ink">Billing</h2>
           <p className="mt-1 text-sm text-muted">
-            DRAFT: billing is not live yet, no payment is taken, and
-            these prices are a proposal. A verified run counts only when
-            a real run completes; failed runs and cache hits do not
-            count.
+            Everything is free for now. No payment is taken, there is
+            nothing to upgrade to yet, and no workspace is capped. A
+            verified run counts only when a real run completes; failed
+            runs and cache hits do not count.
           </p>
           <div className="mt-3 space-y-1 text-sm text-muted">
             <p>
@@ -401,27 +401,9 @@ export default async function WorkspaceSettingsPage({
             )}
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            {billingView.tier === "free" && (
-              <>
-                <BillingUpgradeButton
-                  workspaceId={id}
-                  tier="pro"
-                  label="Upgrade to Pro — $19 / ₹999 per month (draft)"
-                />
-                <BillingUpgradeButton
-                  workspaceId={id}
-                  tier="team"
-                  label="Upgrade to Team — $49 / ₹2,999 per month (draft)"
-                />
-              </>
-            )}
-            {billingView.tier === "pro" && (
-              <BillingUpgradeButton
-                workspaceId={id}
-                tier="team"
-                label="Upgrade to Team — $49 / ₹2,999 per month (draft)"
-              />
-            )}
+            <p className="text-sm text-muted">
+              Free for now, nothing to upgrade to yet.
+            </p>
             <a
               href="/pricing"
               className="text-sm font-medium text-brass-strong hover:underline"

@@ -132,14 +132,14 @@ const PRICES = {
   monthly: {
     pro: "$19",
     team: "$49",
-    inr: { pro: "₹999 / month (draft)", team: "₹2,999 / month (draft)" },
+    inr: { pro: "₹999 / month (planned, not live)", team: "₹2,999 / month (planned, not live)" },
   },
   yearly: {
     pro: "$15",
     team: "$39",
     inr: {
-      pro: "₹799 / month, billed yearly (draft)",
-      team: "₹2,399 / month, billed yearly (draft)",
+      pro: "₹799 / month, billed yearly (planned, not live)",
+      team: "₹2,399 / month, billed yearly (planned, not live)",
     },
   },
 } as const;
@@ -2811,9 +2811,10 @@ export function MarketingPage({ signedIn }: { signedIn: boolean }) {
               <div className="draft">
                 <Icon name="i-info" />
                 <span>
-                  <strong>Draft, not live.</strong> Billing is not switched on:
-                  no payment is taken and no checkout works. Treat these as a
-                  proposal, not a price list.
+                  <strong>Free for now.</strong> Everything is free while
+                  Orbely grows: no payment is taken and there is no
+                  checkout. These are the planned prices for later, not
+                  a live price list.
                 </span>
               </div>
             </div>
@@ -3020,7 +3021,7 @@ export function MarketingPage({ signedIn }: { signedIn: boolean }) {
                 The office for AI agents. Made for small teams with big things
                 to do.
               </p>
-              <span className="status">Early access · pricing is a draft</span>
+              <span className="status">Early access · free while it grows</span>
             </div>
             <div className="footer-col">
               <h3>Product</h3>

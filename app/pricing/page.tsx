@@ -1,12 +1,11 @@
 import Link from "next/link";
 import { PLAN_LIMITS, PLAN_PRICES, TOPUP_PRICE } from "@/lib/billing";
 
-// DRAFT pricing page. Billing is NOT live: no payment is taken, no
-// checkout works, and no tier can be bought from this page. The prices
-// below are Gemini's draft proposal (2026-11-22), not set prices —
-// Kartikey has not confirmed them. In particular the rupee figures
-// are a proposal only: lib/pricing.ts records INR pricing as UNDECIDED.
-// Do not present this page as a live price list.
+// Pricing page. Everything is FREE for now (Kartikey, 2026-12-07):
+// Orbely is his project, not a business, and stays free until it
+// earns the recognition it deserves. No payment is taken, no checkout
+// works, and no tier can be bought from this page. The Pro/Team prices
+// below are the confirmed future prices, not live prices.
 const TIERS = [
   {
     tier: "free" as const,
@@ -53,15 +52,16 @@ export default function PricingPage() {
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
       <p className="rounded-lg border border-brass-line bg-surface px-4 py-3 text-sm font-medium text-brass-strong">
-        DRAFT, NOT LIVE. Billing is not switched on yet: no payment is
-        taken, no checkout works, and these prices are a proposal, not
-        set prices. Do not rely on this page as a price list.
+        Everything is free for now. No payment is taken, there is no
+        checkout, and every workspace gets everything. The Pro and Team
+        prices below are the planned prices for later, not live prices.
       </p>
       <h1 className="mt-8 text-3xl font-bold text-ink">
         Pricing
       </h1>
       <p className="mt-4 text-muted">
-        Orbely charges per workspace, not per seat: one leader can run
+        Orbely is free while it grows. When paid plans arrive, they
+        will charge per workspace, not per seat: one leader can run
         several agents while members review approvals, without paying
         per human. A verified run is counted only when an agent run
         completes; failed runs never count, and runs served from the
@@ -85,7 +85,7 @@ export default function PricingPage() {
             <p className="mt-1 text-sm text-muted">
               {t.inr === 0
                 ? "₹0 / month"
-                : `₹${t.inr?.toLocaleString("en-IN")} / month (draft)`}
+                : `₹${t.inr?.toLocaleString("en-IN")} / month (planned, not live)`}
             </p>
             <ul className="mt-4 space-y-2 text-sm text-muted">
               {t.features.map((f) => (
@@ -101,14 +101,14 @@ export default function PricingPage() {
           Top-ups
         </h2>
         <p className="mt-2 text-sm text-muted">
-          Need more runs in a month? ${TOPUP_PRICE.usdPer1000Runs} (draft
+          Need more runs in a month? ${TOPUP_PRICE.usdPer1000Runs} (planned
           ₹{TOPUP_PRICE.inrPer1000Runs}) per 1,000 extra verified runs.
           Top-ups are spent only after the monthly allowance runs out.
         </p>
         <p className="mt-2 text-sm text-muted">
-          Yearly billing is proposed at ${PLAN_PRICES.pro.yearlyUsdPerMonth}{" "}
+          Yearly billing is planned at ${PLAN_PRICES.pro.yearlyUsdPerMonth}{" "}
           / month for Pro and ${PLAN_PRICES.team.yearlyUsdPerMonth} / month
-          for Team (draft ₹{PLAN_PRICES.pro.yearlyInrPerMonth} and ₹
+          for Team (planned ₹{PLAN_PRICES.pro.yearlyInrPerMonth} and ₹
           {PLAN_PRICES.team.yearlyInrPerMonth?.toLocaleString("en-IN")}).
         </p>
       </section>

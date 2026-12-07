@@ -34,13 +34,11 @@ export type BillingRow = {
 };
 
 // ── Tier definitions (Gemini billing design, 2026-11-22) ──────────────────
-// DRAFT PROPOSAL, not set prices. INR conflict, recorded honestly:
-// lib/pricing.ts deliberately records INR pricing as UNDECIDED with no
-// rupee figure, and says do not quote rupees until Kartikey decides
-// with a real, dated rate. The rupee figures below are Gemini's
-// proposal only; the public pricing page labels every price DRAFT and
-// states billing is not live. Do not present these as set prices to a
-// customer, and do not change lib/pricing.ts until Kartikey decides.
+// Prices CONFIRMED by Kartikey 2026-12-07 (Pro $19/₹999, Team $49/
+// ₹2,999, top-ups $5/₹299), but NOT IN EFFECT: everything is free for
+// now, no payment is taken, no checkout exists. These are the planned
+// future prices. Do not present them as live prices to a customer
+// until Kartikey switches billing on.
 export const PLAN_LIMITS: Record<
   PlanTier,
   { monthlyRuns: number; maxMembers: number; workspaces: number }
