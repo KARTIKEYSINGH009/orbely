@@ -26,7 +26,14 @@ import { logTaskEvent } from "@/lib/events";
 // cheap-first unified router (lib/llm-router.ts, which reuses the
 // simple-task detection in lib/routing.ts); cost math stays in
 // lib/cost.ts; pruning stays in lib/pruning.ts.
-import { routeTask, outputCapForRoute } from "@/lib/llm-router";
+import {
+  CHEAP_TIER_MODEL,
+  CHEAP_TIER_PROVIDER,
+  GROQ_STRONG_MODEL,
+  outputCapForRoute,
+  routeTask,
+} from "@/lib/llm-router";
+import { buildModelHistory, decideLearnedTier } from "@/lib/learned-routing";
 import { buildPrefixLockedPrompt } from "@/lib/prompt-layout";
 import {
   buildHandoffPacket,
@@ -466,12 +473,69 @@ export async function processClaimedExecution(
   // pin (already reflected in `routed`) or a failed cheap-run
   // validation (inside executeWithRouter).
   const rawPrompt = buildUserPrompt(execution.input, task);
-  const routed = routeTask({
+  let routed = routeTask({
     provider: agent.provider,
     configuredModel: agent.model,
     title: task?.title ?? "",
     description: task?.description ?? null,
   });
+
+  // Phase 2 learned routing: if the cheap model keeps failing human
+  // review in this workspace, start with the strong model instead of
+  // paying for a cheap failure first. Leader pins already won inside
+  // routeTask (tier "configured"), so this only overrides cheap tier.
+  // Any failure here keeps the original route; learned routing is an
+  // optimisation and must never block execution.
+  if (routed.tier === "cheap" && !execution.is_demo) {
+    try {
+      const [receiptsRes, rejectedRes, agentsRes] = await Promise.all([
+        serviceClient
+          .from("work_receipts")
+          .select("model, human_edited")
+          .eq("workspace_id", execution.workspace_id),
+        serviceClient
+          .from("approvals")
+          .select("agent_id")
+          .eq("workspace_id", execution.workspace_id)
+          .eq("status", "rejected"),
+        serviceClient
+          .from("agents")
+          .select("id, model")
+          .eq("workspace_id", execution.workspace_id),
+      ]);
+      if (!receiptsRes.error && !rejectedRes.error && !agentsRes.error) {
+        const agentModelById: Record<string, string | null> = {};
+        for (const row of agentsRes.data ?? []) {
+          agentModelById[row.id] = row.model ?? null;
+        }
+        const history = buildModelHistory({
+          receipts: (receiptsRes.data ?? []) as {
+            model: string | null;
+            human_edited: boolean;
+          }[],
+          rejectedApprovals: (rejectedRes.data ?? []) as {
+            agent_id: string;
+          }[],
+          agentModelById,
+        });
+        const decision = decideLearnedTier({
+          cheapModel: CHEAP_TIER_MODEL,
+          history,
+        });
+        if (decision.useStrongFirst) {
+          routed = {
+            tier: "configured",
+            provider: CHEAP_TIER_PROVIDER,
+            model: GROQ_STRONG_MODEL,
+            reason: decision.reason,
+            escalated: true,
+          };
+        }
+      }
+    } catch {
+      // Keep the original cheap-tier route if learned routing fails.
+    }
+  }
   const prunedPrompt = prunePrompt(rawPrompt);
 
   // Previous compact handoff packet (migration 011; degrades to null

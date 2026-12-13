@@ -204,3 +204,30 @@ export function cacheHitRate(args: {
   if (!args.measured || args.promptTokens <= 0) return null;
   return (args.cachedTokens / args.promptTokens) * 100;
 }
+
+// Mid-market rate checked 2026-12-13. Approximate display conversion only;
+// update manually as needed, never use as a billing rate.
+export const USD_INR_RATE = 92.24;
+
+export function usdToInr(usd: number | null | undefined): number | null {
+  if (usd === null || usd === undefined || !Number.isFinite(usd)) {
+    return null;
+  }
+  return usd * USD_INR_RATE;
+}
+
+export function formatInr(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  if (value === 0) {
+    return "₹0.00";
+  }
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  // Show four decimals for sub-rupee amounts so small per-run costs stay readable.
+  if (abs < 1) {
+    return `${sign}₹${abs.toFixed(4)}`;
+  }
+  return `${sign}₹${abs.toFixed(2)}`;
+}

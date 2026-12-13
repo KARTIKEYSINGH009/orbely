@@ -7,6 +7,12 @@ import {
   TaskStatusPill,
   AgentStatusPill,
 } from "@/components/workspace-ui";
+import { formatInr, formatUsd, usdToInr } from "@/lib/cost";
+import {
+  costPerOutcomeByActionType,
+  costPerOutcomeByAgent,
+  type ReceiptCostRow,
+} from "@/lib/cost-per-outcome";
 
 // Boss view: leaders only, per-member summary for THIS workspace only.
 // Every number is computed from real Supabase rows; with no data the page
@@ -109,6 +115,32 @@ export default async function BossPage({
     status: string;
   }[];
 
+  // Signed receipts for cost-per-outcome rankings (Phase 2). If the
+  // table does not exist yet in an unmigrated environment, fall back
+  // to an empty list rather than crashing the page.
+  const receiptsRes = await supabase
+    .from("work_receipts")
+    .select("agent_id, action_type, model, cost_usd, human_edited")
+    .eq("workspace_id", id);
+  const receiptRows: ReceiptCostRow[] = receiptsRes.error
+    ? []
+    : ((receiptsRes.data ?? []) as ReceiptCostRow[]);
+  const agentCostRows = costPerOutcomeByAgent(receiptRows);
+  const actionTypeCostRows = costPerOutcomeByActionType(receiptRows);
+  const hasAnyReceiptCost = receiptRows.some((row) => {
+    if (row.cost_usd === null || row.cost_usd === undefined) return false;
+    const parsed =
+      typeof row.cost_usd === "string" ? Number(row.cost_usd) : row.cost_usd;
+    return Number.isFinite(parsed) && parsed >= 0;
+  });
+  const agentNameById = new Map<string, string>(
+    agentList.map((agent) => [agent.id, agent.name])
+  );
+  function formatOutcomeMoney(usd: number | null): string {
+    if (usd === null) return "—";
+    return `${formatInr(usdToInr(usd))} (${formatUsd(usd)})`;
+  }
+
   const taskById = new Map(taskList.map((t) => [t.id, t]));
 
   const perMember = memberList.map((m) => {
@@ -173,6 +205,123 @@ export default async function BossPage({
           value={totalFailedTasks}
           hint="Listed per member below"
         />
+      </section>
+
+      <section className="mt-10 space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-lg font-bold text-ink">
+            Cost per accepted outcome
+          </h2>
+          <p className="text-sm text-muted">
+            Every number comes from signed receipts for work a human
+            approved. Rework-adjusted counts human-edited work as half an
+            outcome. Rupee figures use an approximate rate.
+          </p>
+        </div>
+
+        {receiptRows.length === 0 ? (
+          <EmptyState
+            title="No verified outcomes yet"
+            hint="Receipts appear when a leader approves an agent's work, and cost per accepted outcome will rank agents here."
+          />
+        ) : (
+          <div className="space-y-4">
+            {!hasAnyReceiptCost && (
+              <p className="rounded-xl border border-line bg-surface p-5 text-sm text-muted">
+                Cost appears once approved work has run with token usage
+                recorded.
+              </p>
+            )}
+
+            <div className="rounded-xl border border-line bg-surface p-5">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-line text-muted">
+                      <th className="pb-2 pr-4 font-medium">Agent</th>
+                      <th className="pb-2 pr-4 font-medium">
+                        Verified outcomes
+                      </th>
+                      <th className="pb-2 pr-4 font-medium">Total cost</th>
+                      <th className="pb-2 pr-4 font-medium">
+                        Cost per accepted outcome
+                      </th>
+                      <th className="pb-2 font-medium">Rework-adjusted</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {agentCostRows.map((row) => (
+                      <tr
+                        key={row.key}
+                        className="border-b border-line last:border-b-0"
+                      >
+                        <td className="py-2.5 pr-4 text-ink">
+                          {agentNameById.get(row.key) ?? row.key.slice(0, 8)}
+                        </td>
+                        <td className="py-2.5 pr-4 text-ink">
+                          {row.verifiedOutcomes}
+                        </td>
+                        <td className="py-2.5 pr-4 text-ink">
+                          {formatOutcomeMoney(row.totalCostUsd)}
+                        </td>
+                        <td className="py-2.5 pr-4 text-ink">
+                          {formatOutcomeMoney(row.costPerAcceptedUsd)}
+                        </td>
+                        <td className="py-2.5 text-ink">
+                          {formatOutcomeMoney(row.costPerEffectiveUsd)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface p-5">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-line text-muted">
+                      <th className="pb-2 pr-4 font-medium">Action type</th>
+                      <th className="pb-2 pr-4 font-medium">
+                        Verified outcomes
+                      </th>
+                      <th className="pb-2 pr-4 font-medium">Total cost</th>
+                      <th className="pb-2 pr-4 font-medium">
+                        Cost per accepted outcome
+                      </th>
+                      <th className="pb-2 font-medium">Rework-adjusted</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {actionTypeCostRows.map((row) => (
+                      <tr
+                        key={row.key}
+                        className="border-b border-line last:border-b-0"
+                      >
+                        <td className="py-2.5 pr-4 text-ink">
+                          {row.key.replace(/_/g, " ")}
+                        </td>
+                        <td className="py-2.5 pr-4 text-ink">
+                          {row.verifiedOutcomes}
+                        </td>
+                        <td className="py-2.5 pr-4 text-ink">
+                          {formatOutcomeMoney(row.totalCostUsd)}
+                        </td>
+                        <td className="py-2.5 pr-4 text-ink">
+                          {formatOutcomeMoney(row.costPerAcceptedUsd)}
+                        </td>
+                        <td className="py-2.5 text-ink">
+                          {formatOutcomeMoney(row.costPerEffectiveUsd)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {perMember.length === 0 && (
