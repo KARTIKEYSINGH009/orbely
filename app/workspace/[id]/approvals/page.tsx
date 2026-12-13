@@ -14,6 +14,7 @@ import {
   fetchWasHumanEditedFlags,
   updateWithOptionalColumns,
 } from "@/lib/human-edits";
+import { mintReceiptForApproval } from "@/lib/receipts";
 import {
   PageHeader,
   EmptyState,
@@ -102,6 +103,13 @@ async function decideApproval(
       status: updated.status,
       decided_by_member_id: updated.decided_by_member_id,
       decided_at: updated.decided_at,
+    });
+    // Verified work history: record a signed receipt for this approval.
+    // Best-effort like the webhook; a failure is logged and never blocks
+    // the approval. Rejected approvals record nothing.
+    await mintReceiptForApproval(supabase, {
+      approval: updated,
+      approverMemberId: membership.id,
     });
   }
   revalidatePath(`/workspace/${workspaceId}/approvals`);

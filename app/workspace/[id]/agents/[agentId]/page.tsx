@@ -118,12 +118,20 @@ export default async function AgentDetailPage({
         title={a.name}
         description={`${a.role ?? "Agent"} · ${a.provider}${a.model ? ` · ${a.model}` : ""}`}
         actions={
-          <Link
-            href={`/workspace/${id}/agents`}
-            className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-muted hover:border-sand"
-          >
-            ← All agents
-          </Link>
+          <>
+            <Link
+              href={`/workspace/${id}/agents/${agentId}/passport`}
+              className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-muted hover:border-sand"
+            >
+              Verified work passport
+            </Link>
+            <Link
+              href={`/workspace/${id}/agents`}
+              className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-muted hover:border-sand"
+            >
+              ← All agents
+            </Link>
+          </>
         }
       />
 
