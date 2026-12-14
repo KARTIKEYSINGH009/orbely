@@ -16,9 +16,9 @@ type LoginPageProps = {
  * Login page, ported 1:1 from the supplied Orbely-Login.html design
  * (styles in app/login.css, scoped under .orbely-auth). The office-card
  * panel is static demo markup, no live data. Auth is wired for real in
- * components/login-form.tsx. There is no password-reset route in the app,
- * so the design's "Forgot password?" link (which pointed at a
- * Cloudflare-obfuscated email address) is omitted, not invented.
+ * components/login-form.tsx. Password reset runs through
+ * /forgot-password, the PKCE exchange in /auth/callback, and
+ * /reset-password; the design's "Forgot password?" link points there.
  */
 export default async function LoginPage({ searchParams }: LoginPageProps) {
   const sp = await searchParams;

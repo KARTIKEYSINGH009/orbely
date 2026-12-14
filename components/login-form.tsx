@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -172,6 +173,9 @@ export default function LoginForm({ redirectTo, initialError }: LoginFormProps) 
           <input type="checkbox" name="remember" id="remember" /> Remember
           this device
         </label>
+        <Link href="/forgot-password" className="auth__link">
+          Forgot password?
+        </Link>
       </div>
 
       <button className="btn" type="submit" id="submit-btn" disabled={loading}>
