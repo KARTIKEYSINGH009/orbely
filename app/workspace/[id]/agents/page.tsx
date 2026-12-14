@@ -12,6 +12,18 @@ import { logTaskEvent } from "@/lib/events";
 // Agent management. Leaders create, edit, and disable agents; members can
 // view. No API keys are ever stored here — agents reference a provider +
 // model, and credentials live in a later milestone's secure vault.
+const EMPLOYMENT_STATUS_LABELS: Record<string, string> = {
+  active: "Active",
+  coaching: "Coaching",
+  pip: "PIP",
+  fired: "Fired",
+};
+
+function formatEmploymentStatus(status: string | null | undefined): string {
+  if (!status) return "Active";
+  return EMPLOYMENT_STATUS_LABELS[status.toLowerCase()] ?? "Active";
+}
+
 async function createAgent(workspaceId: string, formData: FormData) {
   "use server";
   const { supabase, membership } = await requireWorkspace(workspaceId);
@@ -208,6 +220,43 @@ export default async function AgentsPage({
     created_at: string;
   }[];
 
+  // Phase 5 bring-your-own-agent employment surface: ownership,
+  // employment status, and verified outcome counts. Separate
+  // best-effort queries, so the page stays safe before migration
+  // 014 or 013 in a fresh environment.
+  const [employmentRes, receiptsRes] = await Promise.all([
+    supabase
+      .from("agents")
+      .select("id, member_id, employment_status")
+      .eq("workspace_id", id),
+    supabase
+      .from("work_receipts")
+      .select("agent_id")
+      .eq("workspace_id", id),
+  ]);
+  const employmentByAgentId = new Map<
+    string,
+    { member_id: string | null; employment_status: string | null }
+  >();
+  if (!employmentRes.error && employmentRes.data) {
+    for (const row of employmentRes.data) {
+      employmentByAgentId.set(row.id, {
+        member_id: row.member_id ?? null,
+        employment_status: row.employment_status ?? null,
+      });
+    }
+  }
+  const verifiedCountByAgentId = new Map<string, number>();
+  if (!receiptsRes.error && receiptsRes.data) {
+    for (const row of receiptsRes.data) {
+      if (!row.agent_id) continue;
+      verifiedCountByAgentId.set(
+        row.agent_id,
+        (verifiedCountByAgentId.get(row.agent_id) ?? 0) + 1
+      );
+    }
+  }
+
   // Current task + usage per agent, computed from real rows.
   const agentIds = agentList.map((a) => a.id);
   let currentTasks = new Map<string, string>();
@@ -387,6 +436,28 @@ export default async function AgentsPage({
               {a.allowed_tools && a.allowed_tools.length > 0
                 ? ` · Tools: ${a.allowed_tools.join(", ")}`
                 : " · No tools allowed"}
+            </p>
+            {/* Bring-your-own-agent employment surface: your agent,
+                your passport, your track record. */}
+            <p className="mt-1 text-xs text-muted">
+              {employmentByAgentId.get(a.id)?.member_id === membership.id
+                ? "Your agent"
+                : "Teammate's agent"}{" "}
+              ·{" "}
+              {formatEmploymentStatus(
+                employmentByAgentId.get(a.id)?.employment_status
+              )}{" "}
+              · {verifiedCountByAgentId.get(a.id) ?? 0} verified{" "}
+              {(verifiedCountByAgentId.get(a.id) ?? 0) === 1
+                ? "outcome"
+                : "outcomes"}{" "}
+              ·{" "}
+              <Link
+                href={`/workspace/${id}/agents/${a.id}/passport`}
+                className="text-ink hover:underline"
+              >
+                Verified work passport
+              </Link>
             </p>
             {leader && (
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
