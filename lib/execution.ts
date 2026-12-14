@@ -36,6 +36,11 @@ import {
 import { buildModelHistory, decideLearnedTier } from "@/lib/learned-routing";
 import { buildPrefixLockedPrompt } from "@/lib/prompt-layout";
 import {
+  buildMemoryContext,
+  rankFactsForTask,
+  type MemoryFact,
+} from "@/lib/governed-memory";
+import {
   buildHandoffPacket,
   readTaskHandoff,
   renderHandoffPacket,
@@ -563,6 +568,40 @@ export async function processClaimedExecution(
   }
   const prunedPrompt = prunePrompt(rawPrompt);
 
+  // Phase 4 governed memory, best-effort. Memory joins the dynamic
+  // payload, not the locked prefix, because changed memory is a
+  // changed input and the dedup hash must see it. Leaders-only facts
+  // are excluded at the query itself, not just in ranking, so
+  // restricted facts never enter worker memory. Before migration
+  // 015 the query errors and execution runs exactly as before.
+  let dynamicPayload = prunedPrompt;
+  if (!execution.is_demo) {
+    try {
+      const { data: memoryRows, error: memoryError } = await serviceClient
+        .from("memory_facts")
+        .select(
+          "id, fact, source_type, visibility, status, created_at, created_by_member_id, supersedes_id, correction_note"
+        )
+        .eq("workspace_id", execution.workspace_id)
+        .eq("status", "active")
+        .eq("visibility", "workspace")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (!memoryError && memoryRows && memoryRows.length > 0) {
+        const ranked = rankFactsForTask(
+          memoryRows as MemoryFact[],
+          rawPrompt
+        );
+        const memoryContext = buildMemoryContext(ranked);
+        if (memoryContext) {
+          dynamicPayload = `${prunedPrompt}\n\n${memoryContext}`;
+        }
+      }
+    } catch {
+      // Governed memory unavailable; run without it.
+    }
+  }
+
   // Previous compact handoff packet (migration 011; degrades to null
   // until 011 runs live). Only the packet travels forward, never a
   // full transcript.
@@ -575,7 +614,7 @@ export async function processClaimedExecution(
   const { systemPrompt, userPrompt } = buildPrefixLockedPrompt({
     agentName: agent.name,
     agentSystemPrompt: agent.system_prompt,
-    dynamicPayload: prunedPrompt,
+    dynamicPayload,
     previousHandoff: previousHandoff.packet
       ? renderHandoffPacket(previousHandoff.packet)
       : null,

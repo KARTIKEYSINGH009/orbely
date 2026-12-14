@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { PRODUCT_NAME } from "@/lib/brand";
 
 // Light sidebar for the workspace area. Client component only so the active
 // nav item and the workspace selector can react without a round trip.
@@ -47,14 +46,7 @@ export default function WorkspaceSidebar({
 
   return (
     <aside className="flex w-full shrink-0 flex-col gap-3 border-b border-line bg-surface px-4 py-3 text-ink sm:w-56 sm:gap-6 sm:py-5 sm:border-b-0 sm:border-r">
-      <Link
-        href="/dashboard"
-        className="flex items-center gap-2 px-2 text-sm font-bold uppercase tracking-[0.25em] text-brass"
-      >
-        <img src="/orbely-logo.svg" alt="Orbely logo" className="h-5 w-5" />
-        {PRODUCT_NAME}
-      </Link>
-
+      {/* No logo here: the root header already carries the one Orbely logo. */}
       <div>
         <label
           htmlFor="ws-select"
