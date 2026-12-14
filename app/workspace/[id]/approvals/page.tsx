@@ -15,6 +15,8 @@ import {
   updateWithOptionalColumns,
 } from "@/lib/human-edits";
 import { mintReceiptForApproval } from "@/lib/receipts";
+import { decideAutoApproval } from "@/lib/employment";
+import { usdToInr } from "@/lib/cost";
 import {
   PageHeader,
   EmptyState,
@@ -27,11 +29,60 @@ import {
 // ONLY the approved payload; the worker runs it. The app itself never
 // performs the sensitive side effect (spend / publish / send) — action
 // executors for those are a later milestone.
+// Approved side effects, identical for a human decision and a Phase 3
+// auto-approval: enqueue only (the worker runs it), signed webhook,
+// signed receipt. Approving twice can never run twice (unique index
+// on approval_id in the execution queue and on receipts).
+async function runApprovedSideEffects(
+  supabase: Awaited<ReturnType<typeof requireWorkspace>>["supabase"],
+  updated: {
+    id: string;
+    workspace_id: string;
+    agent_id: string;
+    task_id: string | null;
+    action_type: string;
+    action_detail: unknown;
+    status: string;
+    decided_by_member_id: string | null;
+    decided_at: string | null;
+  },
+  approverMemberId: string
+) {
+  await enqueueExecutionForApproval(supabase, {
+    id: updated.id,
+    workspace_id: updated.workspace_id,
+    agent_id: updated.agent_id,
+    task_id: updated.task_id,
+    action_type: updated.action_type,
+    action_detail: updated.action_detail as Record<string, unknown>,
+    status: updated.status,
+  });
+  // Signed outbound webhook: fires only after approval, human or
+  // autonomy-granted. Delivery failure never blocks the approval.
+  await deliverApprovalWebhook(supabase, {
+    id: updated.id,
+    workspace_id: updated.workspace_id,
+    agent_id: updated.agent_id,
+    task_id: updated.task_id,
+    action_type: updated.action_type,
+    action_detail: updated.action_detail as Record<string, unknown>,
+    status: updated.status,
+    decided_by_member_id: updated.decided_by_member_id,
+    decided_at: updated.decided_at,
+  });
+  // Signed receipt. Best-effort; failure is logged, never blocks.
+  await mintReceiptForApproval(supabase, {
+    approval: updated,
+    approverMemberId,
+  });
+}
+
 async function requestApproval(workspaceId: string, formData: FormData) {
   "use server";
   const { supabase } = await requireWorkspace(workspaceId);
   const agentId = String(formData.get("agent_id") ?? "");
   const taskId = String(formData.get("task_id") ?? "") || null;
+  const actionType = String(formData.get("action_type") ?? "other");
   let payload: Record<string, unknown> = {};
   const raw = String(formData.get("payload") ?? "").trim();
   if (raw) {
@@ -41,16 +92,109 @@ async function requestApproval(workspaceId: string, formData: FormData) {
       payload = { raw_text: raw };
     }
   }
-  await supabase.from("approvals").insert({
-    workspace_id: workspaceId,
-    agent_id: agentId,
-    task_id: taskId,
-    action_type: String(formData.get("action_type") ?? "other"),
-    action_detail: payload,
-    reason: String(formData.get("reason") ?? "").trim() || null,
-    status: "pending",
-  });
+  const { data: inserted } = await supabase
+    .from("approvals")
+    .insert({
+      workspace_id: workspaceId,
+      agent_id: agentId,
+      task_id: taskId,
+      action_type: actionType,
+      action_detail: payload,
+      reason: String(formData.get("reason") ?? "").trim() || null,
+      status: "pending",
+    })
+    .select(
+      "id, workspace_id, agent_id, task_id, action_type, action_detail, status, decided_by_member_id, decided_at"
+    )
+    .single();
+
+  // Phase 3 earned autonomy. Best-effort: before migration 014, or on
+  // any error, the approval simply stays pending for a human, exactly
+  // as before. A fired agent's request is removed and reported.
+  let agentFired = false;
+  if (inserted) {
+    try {
+      const { data: agentEmployment, error: empError } = await supabase
+        .from("agents")
+        .select(
+          "autonomy_level, autonomy_daily_cap_inr, autonomy_granted_by_member_id, employment_status"
+        )
+        .eq("id", agentId)
+        .eq("workspace_id", workspaceId)
+        .single();
+      if (!empError && agentEmployment) {
+        if (agentEmployment.employment_status === "fired") {
+          await supabase
+            .from("approvals")
+            .delete()
+            .eq("id", inserted.id)
+            .eq("workspace_id", workspaceId);
+          agentFired = true;
+        } else if (agentEmployment.autonomy_granted_by_member_id) {
+          const startOfTodayUtc = new Date();
+          startOfTodayUtc.setUTCHours(0, 0, 0, 0);
+          const { data: todayAutoApprovals } = await supabase
+            .from("approvals")
+            .select("id")
+            .eq("workspace_id", workspaceId)
+            .eq("agent_id", agentId)
+            .eq("auto_approved", true)
+            .gte("decided_at", startOfTodayUtc.toISOString());
+          let todayAutoApprovedCostInr = 0;
+          const autoIds = (todayAutoApprovals ?? []).map((row) => row.id);
+          if (autoIds.length > 0) {
+            const { data: receiptCosts } = await supabase
+              .from("work_receipts")
+              .select("cost_usd")
+              .eq("workspace_id", workspaceId)
+              .in("approval_id", autoIds);
+            const totalUsd = (receiptCosts ?? []).reduce(
+              (sum, row) => sum + Number(row.cost_usd ?? 0),
+              0
+            );
+            todayAutoApprovedCostInr = usdToInr(totalUsd) ?? 0;
+          }
+          const decision = decideAutoApproval({
+            autonomyLevel: Number(agentEmployment.autonomy_level ?? 0),
+            employmentStatus: String(
+              agentEmployment.employment_status ?? "active"
+            ),
+            actionType,
+            todayAutoApprovedCostInr,
+            dailyCapInr: Number(agentEmployment.autonomy_daily_cap_inr ?? 100),
+          });
+          if (decision.autoApprove) {
+            const granterId = agentEmployment.autonomy_granted_by_member_id;
+            const { data: updated, error: autoUpdateError } = await supabase
+              .from("approvals")
+              .update({
+                status: "approved",
+                auto_approved: true,
+                decided_by_member_id: granterId,
+                decided_at: new Date().toISOString(),
+              })
+              .eq("id", inserted.id)
+              .eq("workspace_id", workspaceId)
+              .eq("status", "pending")
+              .select(
+                "id, workspace_id, agent_id, task_id, action_type, action_detail, status, decided_by_member_id, decided_at"
+              )
+              .single();
+            if (!autoUpdateError && updated) {
+              await runApprovedSideEffects(supabase, updated, granterId);
+            }
+          }
+        }
+      }
+    } catch {
+      // Leave pending for a human.
+    }
+  }
+
   revalidatePath(`/workspace/${workspaceId}/approvals`);
+  if (agentFired) {
+    redirect(`/workspace/${workspaceId}/approvals?request_error=agent_fired`);
+  }
 }
 
 async function decideApproval(
@@ -77,40 +221,7 @@ async function decideApproval(
     )
     .single();
   if (updated && decision === "approved") {
-    // Enqueue only: the worker runs it. The unique index on approval_id
-    // makes this idempotent — approving twice can never run twice.
-    await enqueueExecutionForApproval(supabase, {
-      id: updated.id,
-      workspace_id: updated.workspace_id,
-      agent_id: updated.agent_id,
-      task_id: updated.task_id,
-      action_type: updated.action_type,
-      action_detail: updated.action_detail as Record<string, unknown>,
-      status: updated.status,
-    });
-    // Signed outbound webhook: fires ONLY here, after a leader
-    // approves. Never automatic, never from a demo run. Delivery
-    // failure never blocks the approval itself: the outcome is
-    // recorded on the approval (best-effort columns + audit log) and
-    // the leader can retry it from the decision history below.
-    await deliverApprovalWebhook(supabase, {
-      id: updated.id,
-      workspace_id: updated.workspace_id,
-      agent_id: updated.agent_id,
-      task_id: updated.task_id,
-      action_type: updated.action_type,
-      action_detail: updated.action_detail as Record<string, unknown>,
-      status: updated.status,
-      decided_by_member_id: updated.decided_by_member_id,
-      decided_at: updated.decided_at,
-    });
-    // Verified work history: record a signed receipt for this approval.
-    // Best-effort like the webhook; a failure is logged and never blocks
-    // the approval. Rejected approvals record nothing.
-    await mintReceiptForApproval(supabase, {
-      approval: updated,
-      approverMemberId: membership.id,
-    });
+    await runApprovedSideEffects(supabase, updated, membership.id);
   }
   revalidatePath(`/workspace/${workspaceId}/approvals`);
 }
@@ -267,6 +378,8 @@ export default async function ApprovalsPage({
   const runFailed = typeof sp.run_failed === "string" ? sp.run_failed : null;
   const runError = typeof sp.run_error === "string" ? sp.run_error : null;
   const editError = typeof sp.edit_error === "string" ? sp.edit_error : null;
+  const requestError =
+    typeof sp.request_error === "string" ? sp.request_error : null;
   const webhookNotice = typeof sp.webhook === "string" ? sp.webhook : null;
   const { count: queuedCount } = await supabase
     .from("task_executions")
@@ -327,6 +440,21 @@ export default async function ApprovalsPage({
   const webhookStatuses = await fetchWebhookDeliveryStatuses(supabase, id);
   const isHumanEdited = (approvalId: string) =>
     humanEdited.approvals.has(approvalId);
+  // Phase 3 auto-approval badge data. Separate best-effort query so
+  // the page works before migration 014 adds the column.
+  const autoApprovedIds = new Set<string>();
+  try {
+    const { data: autoRows, error: autoError } = await supabase
+      .from("approvals")
+      .select("id")
+      .eq("workspace_id", id)
+      .eq("auto_approved", true);
+    if (!autoError && autoRows) {
+      for (const row of autoRows) autoApprovedIds.add(row.id);
+    }
+  } catch {
+    // Pre-migration 014: no auto-approvals exist yet.
+  }
 
   const inputCls =
     "mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brass";
@@ -354,7 +482,9 @@ export default async function ApprovalsPage({
       )}
       <ErrorBanner
         message={
-          editError === "invalid_json"
+          requestError === "agent_fired"
+            ? "This agent is fired and cannot request approvals. A workspace leader can rehire it from the agent page."
+            : editError === "invalid_json"
             ? "That payload is not valid JSON and the repair path could not fix it. Nothing was saved."
             : editError === "not_pending"
               ? "That approval is already decided, so its payload can no longer be edited."
@@ -578,6 +708,11 @@ export default async function ApprovalsPage({
                     {isHumanEdited(a.id) && (
                       <span className="ml-2 rounded-full border border-brass-line px-2 py-0.5 text-xs font-medium text-brass-strong">
                         Human edited
+                      </span>
+                    )}
+                    {autoApprovedIds.has(a.id) && (
+                      <span className="ml-2 rounded-full border border-line px-2 py-0.5 text-xs font-medium text-muted">
+                        Auto-approved
                       </span>
                     )}
                   </p>

@@ -7,6 +7,7 @@ import {
   canonicalJson,
   loadSigningKeyPairFromEnv,
 } from "@/lib/receipts";
+import { receiptWeight } from "@/lib/employment";
 
 export interface PassportScores {
   verifiedOutcomes: number;
@@ -18,6 +19,7 @@ export interface PassportScores {
   escalationRate: number | null;
   independentApprovals: number;
   selfApprovals: number;
+  autoApprovals: number;
   trustScore: number | null;
 }
 
@@ -28,6 +30,10 @@ export interface ComputePassportScoresArgs {
   approvalRequests: number;
   assignedTasks: number;
   agentMemberId: string;
+  // Phase 3: approvals granted by autonomy policy instead of a human
+  // click. Their receipts count half in the trust score, same as
+  // self-approval. Absent or empty keeps Phase 1 behaviour exactly.
+  autoApprovedApprovalIds?: ReadonlySet<string>;
 }
 
 export interface PassportAgentSummary {
@@ -84,6 +90,7 @@ export function computePassportScores(
   let humanEditedCount = 0;
   let independentApprovals = 0;
   let selfApprovals = 0;
+  let autoApprovals = 0;
   let costSum = 0;
   let receiptsWithCost = 0;
   let weightSum = 0;
@@ -105,14 +112,18 @@ export function computePassportScores(
       receiptsWithCost += 1;
     }
 
-    let weight = 1.0;
-    if (receipt.human_edited) {
-      weight *= 0.5;
+    const isAutoApproved = Boolean(
+      receipt.approval_id &&
+        args.autoApprovedApprovalIds?.has(receipt.approval_id)
+    );
+    if (isAutoApproved) {
+      autoApprovals += 1;
     }
-    if (isSelfApproved) {
-      weight *= 0.5;
-    }
-    weightSum += weight;
+    weightSum += receiptWeight({
+      humanEdited: Boolean(receipt.human_edited),
+      selfApproved: isSelfApproved,
+      autoApproved: isAutoApproved,
+    });
   }
 
   const reworkRate =
@@ -141,6 +152,7 @@ export function computePassportScores(
     escalationRate,
     independentApprovals,
     selfApprovals,
+    autoApprovals,
     trustScore,
   };
 }

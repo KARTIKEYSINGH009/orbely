@@ -86,6 +86,23 @@ export async function GET(
   const approvalRequests = totalApprovalsRes.count ?? 0;
   const assignedTasks = tasksRes.count ?? 0;
 
+  // Phase 3: auto-approved receipts count half in trust. Best-effort
+  // query; before migration 014 there are no auto-approvals.
+  const autoApprovedApprovalIds = new Set<string>();
+  try {
+    const { data: autoRows, error: autoError } = await supabase
+      .from("approvals")
+      .select("id")
+      .eq("workspace_id", workspaceId)
+      .eq("agent_id", agentId)
+      .eq("auto_approved", true);
+    if (!autoError && autoRows) {
+      for (const row of autoRows) autoApprovedApprovalIds.add(row.id);
+    }
+  } catch {
+    // Pre-migration 014.
+  }
+
   const scores = computePassportScores({
     receipts,
     approvedApprovals,
@@ -93,6 +110,7 @@ export async function GET(
     approvalRequests,
     assignedTasks,
     agentMemberId: agent.member_id,
+    autoApprovedApprovalIds,
   });
 
   const passportExport = buildPassportExport({

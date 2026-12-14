@@ -375,6 +375,31 @@ export async function processClaimedExecution(
     return finish("failed", { error: reason }, "execution_failed");
   }
 
+  // Phase 3: a fired agent never runs, even if its status was
+  // manually flipped back. Best-effort: before migration 014 the
+  // column does not exist and execution proceeds as before (firing
+  // also sets status disabled, which the check above already blocks).
+  try {
+    const { data: empRow, error: empError } = await serviceClient
+      .from("agents")
+      .select("employment_status")
+      .eq("id", agent.id)
+      .single();
+    if (!empError && empRow?.employment_status === "fired") {
+      const reason =
+        "Agent was fired by a workspace leader; execution blocked. Rehire the agent to run it again.";
+      if (task && (task.status === "todo" || task.status === "in_progress")) {
+        await serviceClient
+          .from("tasks")
+          .update({ status: "failed", failure_reason: reason })
+          .eq("id", task.id);
+      }
+      return finish("failed", { error: reason }, "execution_failed");
+    }
+  } catch {
+    // Pre-migration schema: keep running as before.
+  }
+
   // Phase 2 budget check, before any provider call. Missing budget
   // table = no budget set = run allowed. A hard stop blocks the run
   // and fails the task, it never calls the provider.
